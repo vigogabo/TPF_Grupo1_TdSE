@@ -1,25 +1,85 @@
   display.c (display.h)
-   Non-Blocking Code -> Display Code LibraryEl archivo display.c implementa el control de un display LCD alfanumérico 16x2 compatible con el controlador HD44780, permitiendo su utilización mediante tres tipos de conexión: GPIO en modo 8 bits, GPIO en modo 4 bits o a través de un expansor de E/S I2C PCF8574. El objetivo del módulo es abstraer los detalles eléctricos de la comunicación, de modo que el resto del sistema pueda escribir en el display sin depender del tipo de interfaz física utilizada.
+   Non-Blocking Code -> Display Code Library
+display.c contiene:
 
-La función displayInit() ejecuta la secuencia de inicialización recomendada por el HD44780. Tras una demora inicial 
-para asegurar la estabilización del display luego del encendido, se envía tres veces el comando de configuración en 8 
-bits para forzar un estado conocido. Luego, según la conexión seleccionada, se configura el modo definitivo (8 bits o 
-4 bits), el número de líneas (2 líneas) y el tamaño de fuente (5x8 puntos). Posteriormente se apaga el display, se 
-ejecuta el comando Clear Display (que requiere una espera mayor), se configura el modo de entrada con incremento 
-automático del cursor sin desplazamiento de pantalla y finalmente se enciende el display sin cursor visible ni parpadeo.
+- la implementación del driver para un display LCD alfanumérico compatible con HD44780, soportando múltiples 
+formas de conexión:
+	DISPLAY_CONNECTION_GPIO_8BITS (bus de datos de 8 bits)
 
-La comunicación se realiza mediante displayCodeWrite(), que diferencia entre instrucciones (RS=0) y datos/caracteres 
-(RS=1). Internamente, displayDataBusWrite() coloca los bits correspondientes en las líneas de datos y genera el pulso 
-de habilitación (EN) necesario para que el LCD capture la información. En modo 8 bits el byte se transmite completo, 
-mientras que en modo 4 bits se divide en dos nibbles (primero los 4 bits más significativos y luego los menos 
-significativos), respetando los tiempos mínimos mediante retardos en microsegundos implementados con el contador de 
-ciclos del microcontrolador. En la versión I2C, los estados lógicos de RS, RW, EN y las líneas de datos se agrupan en 
-un único byte que representa las salidas del PCF8574, el cual se transmite por el bus I2C.
+	DISPLAY_CONNECTION_GPIO_4BITS (bus de datos de 4 bits)
 
-A nivel funcional, el módulo permite posicionar el cursor en cualquier coordenada del display 16x2 mediante 
-displayCharPositionWrite(), calculando la dirección DDRAM correspondiente a cada línea (0x00 para la primera 
-línea y 0x40 para la segunda); escribir cadenas completas con displayStringWrite(); limpiar la pantalla con 
-displayClear(); y definir hasta ocho caracteres personalizados en la memoria CGRAM mediante displayCustomCharCreate(). 
-Dentro del sistema de control, el display funciona como interfaz hombre-máquina, mostrando estados del sistema, 
-variables medidas y mensajes asociados a cada modo de operación.
+	DISPLAY_CONNECTION_I2C_PCF8574_IO_EXPANDER (expansor PCF8574 por I2C)
+
+- la definición de macros de comandos y flags del HD44780 (registro de instrucciones):
+
+	CLEAR_DISPLAY, ENTRY_MODE_SET, DISPLAY_CONTROL, FUNCTION_SET, SET_DDRAM_ADDR
+
+- opciones de incremento/decremento del cursor, cursor/blink, modo 4/8 bits, cantidad de líneas, etc.
+
+- la declaración de estructuras internas para mantener el estado del módulo:
+
+	display_t (instancia estática display): almacena el tipo de conexión seleccionada.
+
+	pcf8574_t (instancia estática pcf8574): estructura de “imagen” de pines del expansor (RS, RW, EN, A/backlight y D4..D7) y byte empaquetado data para transmisión I2C.
+
+	flag initial8BitCommunicationIsCompleted: indica cuándo el display ya fue pasado a modo 4 bits (condición necesaria para enviar el segundo nibble).
+
+- el método displayInit(connection), inicializa el display, donde:
+
+	guarda el tipo de conexión y prepara el estado inicial (en caso PCF8574 fija dirección y backlight).
+
+	ejecuta la secuencia estándar de arranque del HD44780:
+
+		delays de estabilización post power-up.
+
+		“handshake” inicial en 8 bits (3 escrituras de FUNCTION_SET 8BITS) para garantizar estado conocido.
+
+		selección final del modo: 8 bits o 4 bits (en 4 bits habilita initial8BitCommunicationIsCompleted).
+
+		configuración de función (líneas / font), control de display (on/off, cursor, blink), clear display, 
+		y entry mode (cursor increment sin shift).
+
+	deja el display listo para recibir instrucciones y caracteres.
+
+- el método displayCharPositionWrite(x, y), posiciona el cursor, donde:
+
+	calcula la dirección DDRAM según la fila y columna y envía SET_DDRAM_ADDR.
+
+	permite direccionar la escritura a una coordenada lógica del display (independiente del texto a imprimir).
+
+- el método displayStringWrite(str), escribe una cadena:
+
+	recorre el string y envía cada carácter como dato (RS=DATA), apoyándose en el auto-incremento del cursor 
+	configurado en el Entry Mode.
+
+- funciones auxiliares internas para separar hardware de protocolo:
+
+	displayCodeWrite(type, dataBus): encapsula el envío de una instrucción o dato (configura RS/RW y delega 
+	el envío del bus).
+
+	displayDataBusWrite(dataBus): implementa el envío del byte:
+
+		en 8 bits: coloca D0..D7 y pulsa EN.
+
+		en 4 bits: envía primero nibble alto y luego nibble bajo (solo cuando ya se completó el paso a 4 bits).
+
+	displayPinWrite(pin, value): abstracción de escritura de pines:
+
+		en GPIO: usa HAL_GPIO_WritePin según el mapeo de pines definido.
+
+		en PCF8574: actualiza los flags, construye el byte pcf8574.data (imagen de salidas) y queda listo para ser transmitido por I2C.
+
+	delay_us(us): retardo fino en microsegundos usando contador de ciclos (para tiempos de EN y timings mínimos del 
+	HD44780).
+
+- funciones de servicio:
+
+	displayClear(): envía CLEAR_DISPLAY con el retardo correspondiente.
+
+	displayCustomCharCreate(location, charmap): define hasta 8 caracteres personalizados en CGRAM (0..7) escribiendo 
+	8 bytes por carácter.
+
+En conjunto, display.c actúa como driver de interfaz HMI: ofrece primitivas simples (init, posicionar, escribir, limpiar)
+mientras encapsula los detalles del protocolo HD44780 y del hardware de conexión (GPIO o expansor I2C), manteniendo 
+la lógica del sistema desacoplada de la implementación física del display.
 ...
