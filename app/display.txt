@@ -1,4 +1,25 @@
   display.c (display.h)
-   Non-Blocking Code -> Display Code Library
+   Non-Blocking Code -> Display Code LibraryEl archivo display.c implementa el control de un display LCD alfanumérico 16x2 compatible con el controlador HD44780, permitiendo su utilización mediante tres tipos de conexión: GPIO en modo 8 bits, GPIO en modo 4 bits o a través de un expansor de E/S I2C PCF8574. El objetivo del módulo es abstraer los detalles eléctricos de la comunicación, de modo que el resto del sistema pueda escribir en el display sin depender del tipo de interfaz física utilizada.
 
+La función displayInit() ejecuta la secuencia de inicialización recomendada por el HD44780. Tras una demora inicial 
+para asegurar la estabilización del display luego del encendido, se envía tres veces el comando de configuración en 8 
+bits para forzar un estado conocido. Luego, según la conexión seleccionada, se configura el modo definitivo (8 bits o 
+4 bits), el número de líneas (2 líneas) y el tamaño de fuente (5x8 puntos). Posteriormente se apaga el display, se 
+ejecuta el comando Clear Display (que requiere una espera mayor), se configura el modo de entrada con incremento 
+automático del cursor sin desplazamiento de pantalla y finalmente se enciende el display sin cursor visible ni parpadeo.
+
+La comunicación se realiza mediante displayCodeWrite(), que diferencia entre instrucciones (RS=0) y datos/caracteres 
+(RS=1). Internamente, displayDataBusWrite() coloca los bits correspondientes en las líneas de datos y genera el pulso 
+de habilitación (EN) necesario para que el LCD capture la información. En modo 8 bits el byte se transmite completo, 
+mientras que en modo 4 bits se divide en dos nibbles (primero los 4 bits más significativos y luego los menos 
+significativos), respetando los tiempos mínimos mediante retardos en microsegundos implementados con el contador de 
+ciclos del microcontrolador. En la versión I2C, los estados lógicos de RS, RW, EN y las líneas de datos se agrupan en 
+un único byte que representa las salidas del PCF8574, el cual se transmite por el bus I2C.
+
+A nivel funcional, el módulo permite posicionar el cursor en cualquier coordenada del display 16x2 mediante 
+displayCharPositionWrite(), calculando la dirección DDRAM correspondiente a cada línea (0x00 para la primera 
+línea y 0x40 para la segunda); escribir cadenas completas con displayStringWrite(); limpiar la pantalla con 
+displayClear(); y definir hasta ocho caracteres personalizados en la memoria CGRAM mediante displayCustomCharCreate(). 
+Dentro del sistema de control, el display funciona como interfaz hombre-máquina, mostrando estados del sistema, 
+variables medidas y mensajes asociados a cada modo de operación.
 ...
