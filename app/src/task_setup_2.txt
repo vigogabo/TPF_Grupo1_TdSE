@@ -1,0 +1,550 @@
+/*
+ * Copyright (c) 2023 Juan Manuel Cruz <jcruz@fi.uba.ar> <jcruz@frba.utn.edu.ar>.
+ * All rights reserved.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are met:
+ *
+ * 1. Redistributions of source code must retain the above copyright
+ *    notice, this list of conditions and the following disclaimer.
+ *
+ * 2. Redistributions in binary form must reproduce the above copyright
+ *    notice, this list of conditions and the following disclaimer in the
+ *    documentation and/or other materials provided with the distribution.
+ *
+ * 3. Neither the name of the copyright holder nor the names of its
+ *    contributors may be used to endorse or promote products derived from
+ *    this software without specific prior written permission.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+ * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+ * LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
+ * FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
+ * COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
+ * INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+ * (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+ * SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+ * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT,
+ * STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING
+ * IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE.
+ *
+ *
+ * @file   : task_menu.c
+ * @date   : Set 26, 2023
+ * @author : Juan Manuel Cruz <jcruz@fi.uba.ar> <jcruz@frba.utn.edu.ar>
+ * @version	v1.0.0
+ */
+
+/********************** inclusions *******************************************/
+/* Project includes. */
+#include "task_setup_attribute.h"
+#include "task_setup_interface.h"
+#include "task_normal_attribute.h"
+#include "task_common_events.h"
+#include "main.h"
+
+/* Demo includes. */
+#include "logger.h"
+#include "dwt.h"
+
+/* Application & Tasks includes. */
+#include "board.h"
+#include "app.h"
+#include "display.h"
+
+#include <stdio.h>
+#include <string.h>
+
+/********************** macros and definitions *******************************/
+#define G_TASK_SET_CNT_INI			0ul
+#define G_TASK_SET_TICK_CNT_INI		0ul
+
+#define DEL_SET_XX_MIN              0ul
+#define DEL_SET_XX_MED              50ul
+#define DEL_SET_XX_MAX              500ul
+
+#define SET_MIN_VAL                 1
+#define SET_MAX_VAL                 9
+
+#define EVENT_ERR_TICKS             5u   /* ~1s si DEL_SET_XX_MAX ~200ms */
+
+/********************** internal data declaration ****************************/
+task_setup_dta_t task_setup_dta =
+{
+    DEL_SET_XX_MIN,
+    ST_SETUP_IDLE,
+    EV_SETUP_IDLE,
+    false,
+
+    /* Guard */
+    false,      /* SYS_ENABLED */
+
+    /* UI */
+    1,          /* id_param */
+    2,          /* vehiculos_speed (tmp) */
+    9,          /* vehiculos_block (tmp) */
+
+    /* Params persistentes */
+    2,          /* thr_speed */
+    9           /* thr_block */
+};
+
+
+#define SETUP_DTA_QTY (sizeof(task_setup_dta)/sizeof(task_setup_dta_t))
+
+/********************** internal functions declaration ***********************/
+static int32_t clamp_i32(int32_t v, int32_t lo, int32_t hi);
+static void lcd_print_line(uint8_t row, const char *text);
+
+static void lcd_show_main(void);
+static void lcd_show_menu1(const task_setup_dta_t *d);
+static void lcd_show_edit_speed(const task_setup_dta_t *d);
+static void lcd_show_edit_block(const task_setup_dta_t *d);
+static void lcd_show_error(const char *msg);
+
+static bool validate_speed(int32_t cand_speed, int32_t thr_block);
+static bool validate_block(int32_t thr_speed, int32_t cand_block);
+
+/********************** internal data definition *****************************/
+const char *p_task_setup   = "Task Setup (Tunnel Parameters)";
+const char *p_task_setup_  = "Non-Blocking & Update By Time Code";
+
+/********************** external data declaration ****************************/
+uint32_t g_task_setup_cnt;
+volatile uint32_t g_task_setup_tick_cnt;
+
+/********************** internal runtime *************************************/
+static uint32_t s_err_cnt = 0u;
+static bool s_force_redraw = true;
+
+static const task_normal_dta_t *p_task_normal_dta = &task_normal_dta;
+static int32_t s_prev_cars = -1;
+static int32_t s_prev_speed = -1;
+char l0[17];
+char l1[17];
+
+/********************** external functions definition ************************/
+void task_setup_init(void *parameters)
+{
+    task_setup_dta_t *p_task_setup_dta;
+    task_setup_st_t   state;
+    task_setup_ev_t   event;
+    bool              b_event;
+
+	/* Print out: Task Initialized */
+    LOGGER_LOG("  %s is running - %s\r\n", GET_NAME(task_setup_init), p_task_setup);
+    LOGGER_LOG("  %s is a %s\r\n", GET_NAME(task_setup), p_task_setup_);
+
+    g_task_setup_cnt = G_TASK_SET_CNT_INI;
+
+    /* Print out: Task execution counter */
+    LOGGER_LOG("   %s = %lu\r\n", GET_NAME(g_task_setup_cnt), g_task_setup_cnt);
+
+    init_queue_event_task_setup();
+
+    /* Update Task Setup Data Pointer */
+    p_task_setup_dta = &task_setup_dta;
+
+    /* Print out: Task execution FSM */
+    state = p_task_setup_dta->state;
+    LOGGER_LOG("   %s = %lu", GET_NAME(state), (uint32_t)state);
+
+    event = p_task_setup_dta->event;
+    LOGGER_LOG("   %s = %lu", GET_NAME(event), (uint32_t)event);
+
+    b_event = p_task_setup_dta->flag;
+    LOGGER_LOG("   %s = %s\r\n", GET_NAME(b_event), (b_event ? "true" : "false"));
+
+    /* LCD 16x2 en modo 4 bits */
+    displayInit(DISPLAY_CONNECTION_GPIO_4BITS);
+
+    displayCharPositionWrite(0, 0);
+    displayStringWrite("TdSE - TPF Tunel");
+
+    displayCharPositionWrite(0, 1);
+    displayStringWrite("Setup Ready");
+
+    g_task_setup_tick_cnt = G_TASK_SET_TICK_CNT_INI;
+}
+
+void task_setup_update(void *parameters)
+{
+	task_setup_dta_t *p_task_setup_dta;
+
+	bool b_time_update_required = false;
+
+	/* Update Task Menu Counter */
+	g_task_setup_cnt++;
+
+    /* Protect shared resource (g_task_setup_tick) */
+    __asm("CPSID i"); /* disable interrupts */
+    if (G_TASK_SET_TICK_CNT_INI < g_task_setup_tick_cnt)
+    {
+        g_task_setup_tick_cnt--;
+        b_time_update_required = true;
+    }
+    __asm("CPSIE i"); /* enable interrupts */
+
+    while (b_time_update_required)
+    {
+        /* Protect shared resource (g_task_setup_tick) */
+        __asm("CPSID i"); /* disable interrupts */
+        if (G_TASK_SET_TICK_CNT_INI < g_task_setup_tick_cnt)
+        {
+       	 g_task_setup_tick_cnt--;
+            b_time_update_required = true;
+        }
+        else
+        {
+            b_time_update_required = false;
+        }
+        __asm("CPSIE i"); /* enable interrupts */
+
+
+        /* Update Task Setup Data Pointer */
+        p_task_setup_dta = &task_setup_dta;
+
+        /* Error countdown */
+        if (s_err_cnt > 0u)
+        {
+            s_err_cnt--;
+            if (s_err_cnt == 0u)
+                s_force_redraw = true;
+        }
+
+        if (DEL_SET_XX_MIN < p_task_setup_dta->tick)
+        {
+            p_task_setup_dta->tick--;
+        }
+        else
+        {
+            p_task_setup_dta->tick = DEL_SET_XX_MAX;
+
+            if (true == any_event_task_setup())
+            {
+                p_task_setup_dta->flag = true;
+                p_task_setup_dta->event = (task_setup_ev_t)get_event_task_setup();
+            }
+            else
+            {
+                p_task_setup_dta->flag = false;
+                p_task_setup_dta->event = EV_SETUP_IDLE;
+            }
+
+            /* Si estamos mostrando error, ignoro inputs */
+            if (s_err_cnt > 0u)
+            {
+                p_task_setup_dta->flag = false;
+                p_task_setup_dta->event = EV_SETUP_IDLE;
+            }
+
+            /* Global Guard: Desactivacion - EV_DISABLE deshabilita todo el sistema */
+            if ((p_task_setup_dta->flag) && (EV_SYSTEM_DISABLE == p_task_setup_dta->event))
+            {
+                p_task_setup_dta->state = ST_SETUP_OFF;
+                displayClear();
+                p_task_setup_dta->flag = false;
+            }
+
+            switch (p_task_setup_dta->state)
+            {
+            	case ST_SETUP_OFF:
+            		/* EV_ENABLE habilita todo el sistema: Setup va a IDLE */
+            		if(p_task_setup_dta->flag && (EV_SYSTEM_ENABLE == p_task_setup_dta->event))
+            		{
+            			p_task_setup_dta->state = ST_SETUP_IDLE;
+            			p_task_setup_dta->flag = false;
+            			s_force_redraw = true;
+            		}
+            	break;
+
+                case ST_SETUP_IDLE:
+
+                    if (p_task_normal_dta->cars_in_tunnel != s_prev_cars ||
+                        p_task_normal_dta->current_max_speed != s_prev_speed)
+                    {
+                        s_force_redraw = true;
+                    }
+
+                    if (s_force_redraw)
+                    {
+
+
+                        sprintf(l0, "Autos = %2ld", (long)p_task_normal_dta->cars_in_tunnel);
+                        sprintf(l1, "Vel max = %2ld", (long)p_task_normal_dta->current_max_speed);
+
+                        displayClear();
+                        displayCharPositionWrite(0, 0);
+                        displayStringWrite(l0);
+                        displayCharPositionWrite(0, 1);
+                        displayStringWrite(l1);
+
+                        s_prev_cars = p_task_normal_dta->cars_in_tunnel;
+                        s_prev_speed = p_task_normal_dta->current_max_speed;
+                        s_force_redraw = false;
+                    }
+
+                    /* EV_SYS_SETUP: Cambia a modo Setup (entra al menu) */
+                    if ((true == p_task_setup_dta->flag) && (EV_MODE_SETUP_ENABLE == p_task_setup_dta->event))
+                    {
+                        p_task_setup_dta->flag = false;
+
+                        p_task_setup_dta->id_param = 1;
+                        p_task_setup_dta->vehiculos_speed = clamp_i32(p_task_setup_dta->thr_speed, SET_MIN_VAL, SET_MAX_VAL);
+                        p_task_setup_dta->vehiculos_block = clamp_i32(p_task_setup_dta->thr_block, SET_MIN_VAL, SET_MAX_VAL);
+
+                        p_task_setup_dta->state = ST_SETUP_MENU_MAIN;
+                        s_force_redraw = true;
+                        displayClear();
+                    }
+                    break;
+
+                case ST_SETUP_MENU_MAIN:
+
+					if (s_force_redraw)
+					{
+						lcd_show_main();
+						s_force_redraw = false;
+					}
+
+					if ((true == p_task_setup_dta->flag) && (EV_MODE_SETUP_DISABLE == p_task_setup_dta->event))
+					{
+						p_task_setup_dta->flag = false;
+						p_task_setup_dta->id_param = 1;
+						p_task_setup_dta->state = ST_SETUP_IDLE;
+						s_force_redraw = true;
+						displayClear();
+					}
+
+					if ((true == p_task_setup_dta->flag) && (EV_SETUP_ENTER == p_task_setup_dta->event))
+					{
+						p_task_setup_dta->flag = false;
+						p_task_setup_dta->state = ST_SETUP_MENU_1;
+						s_force_redraw = true;
+						displayClear();
+					}
+				break;
+                case ST_SETUP_MENU_1:
+
+                    if (s_force_redraw)
+                    {
+                        lcd_show_menu1(p_task_setup_dta);
+                        s_force_redraw = false;
+                    }
+
+                    if ((true == p_task_setup_dta->flag) && (EV_SETUP_ESCAPE == p_task_setup_dta->event))
+                    {
+                        p_task_setup_dta->flag = false;
+                        p_task_setup_dta->id_param = 1;
+                        p_task_setup_dta->state = ST_SETUP_MENU_MAIN;
+                        s_force_redraw = true;
+                        displayClear();
+                    }
+
+                    if ((true == p_task_setup_dta->flag) && (EV_SETUP_NEXT == p_task_setup_dta->event))
+                    {
+                        p_task_setup_dta->flag = false;
+                        p_task_setup_dta->id_param = (p_task_setup_dta->id_param % 2) + 1;
+                        s_force_redraw = true;
+                        displayClear();
+                    }
+
+                    if ((true == p_task_setup_dta->flag) && (EV_SETUP_ENTER == p_task_setup_dta->event))
+                    {
+                        p_task_setup_dta->flag = false;
+
+                        if (p_task_setup_dta->id_param == 1)
+                        {
+                            p_task_setup_dta->vehiculos_speed = clamp_i32(p_task_setup_dta->thr_speed, SET_MIN_VAL, SET_MAX_VAL);
+                            p_task_setup_dta->state = ST_SETUP_MENU_2_SPEED;
+                        }
+                        else
+                        {
+                            p_task_setup_dta->vehiculos_block = clamp_i32(p_task_setup_dta->thr_block, SET_MIN_VAL, SET_MAX_VAL);
+                            p_task_setup_dta->state = ST_SETUP_MENU_2_BLOCK;
+                        }
+
+                        s_force_redraw = true;
+                        displayClear();
+                    }
+                    break;
+
+
+					break;
+
+                case ST_SETUP_MENU_2_SPEED:
+
+                    if (s_force_redraw)
+                    {
+                        lcd_show_edit_speed(p_task_setup_dta);
+                        s_force_redraw = false;
+                    }
+
+                    if ((true == p_task_setup_dta->flag) && (EV_SETUP_ESCAPE == p_task_setup_dta->event))
+                    {
+                        p_task_setup_dta->flag = false;
+                        p_task_setup_dta->vehiculos_speed = SET_MIN_VAL;
+                        p_task_setup_dta->state = ST_SETUP_MENU_1;
+                        s_force_redraw = true;
+                        displayClear();
+                    }
+
+                    if ((true == p_task_setup_dta->flag) && (EV_SETUP_NEXT == p_task_setup_dta->event))
+                    {
+                        p_task_setup_dta->flag = false;
+                        p_task_setup_dta->vehiculos_speed = (p_task_setup_dta->vehiculos_speed % SET_MAX_VAL) + 1;
+                        s_force_redraw = true;
+                        displayClear();
+                    }
+
+                    if ((true == p_task_setup_dta->flag) && (EV_SETUP_ENTER == p_task_setup_dta->event))
+                    {
+                        p_task_setup_dta->flag = false;
+
+                        if (validate_speed(p_task_setup_dta->vehiculos_speed, p_task_setup_dta->thr_block))
+                        {
+                            p_task_setup_dta->thr_speed = p_task_setup_dta->vehiculos_speed;
+                            //g_thr_speed = p_task_setup_dta->thr_speed;
+                            p_task_setup_dta->state = ST_SETUP_MENU_1;
+                            s_force_redraw = true;
+                            displayClear();
+                        }
+                        else
+                        {
+                            lcd_show_error("speed>=block");
+                            s_err_cnt = EVENT_ERR_TICKS;
+                            s_force_redraw = false;
+                        }
+                    }
+                    break;
+
+                case ST_SETUP_MENU_2_BLOCK:
+
+                    if (s_force_redraw)
+                    {
+                        lcd_show_edit_block(p_task_setup_dta);
+                        s_force_redraw = false;
+                    }
+
+                    if ((true == p_task_setup_dta->flag) && (EV_SETUP_ESCAPE == p_task_setup_dta->event))
+                    {
+                        p_task_setup_dta->flag = false;
+                        p_task_setup_dta->vehiculos_block = SET_MIN_VAL; /* como tu diagrama */
+                        p_task_setup_dta->state = ST_SETUP_MENU_1;
+                        s_force_redraw = true;
+                        displayClear();
+                    }
+
+                    if ((true == p_task_setup_dta->flag) && (EV_SETUP_NEXT == p_task_setup_dta->event))
+                    {
+                        p_task_setup_dta->flag = false;
+                        p_task_setup_dta->vehiculos_block = (p_task_setup_dta->vehiculos_block % SET_MAX_VAL) + 1;
+                        s_force_redraw = true;
+                        displayClear();
+                    }
+
+                    if ((true == p_task_setup_dta->flag) && (EV_SETUP_ENTER == p_task_setup_dta->event))
+                    {
+                        p_task_setup_dta->flag = false;
+
+                        if (validate_block(p_task_setup_dta->thr_speed, p_task_setup_dta->vehiculos_block))
+                        {
+                            p_task_setup_dta->thr_block = p_task_setup_dta->vehiculos_block;
+                            //g_thr_block = p_task_setup_dta->thr_block;
+                            p_task_setup_dta->state = ST_SETUP_MENU_1;
+                            s_force_redraw = true;
+                            displayClear();
+                        }
+                        else
+                        {
+                            lcd_show_error("block<=speed");
+                            s_err_cnt = EVENT_ERR_TICKS;
+                            s_force_redraw = false;
+                        }
+                    }
+                    break;
+
+                default:
+                    p_task_setup_dta->tick  = DEL_SET_XX_MIN;
+                    p_task_setup_dta->state = ST_SETUP_IDLE;
+                    p_task_setup_dta->event = EV_SETUP_IDLE;
+                    p_task_setup_dta->flag  = false;
+                    s_force_redraw = true;
+                    break;
+			}
+		}
+	}
+}
+
+/********************** internal functions definition ************************/
+static int32_t clamp_i32(int32_t v, int32_t lo, int32_t hi)   // usada para que thr_speed y thr_block nunca salgan de su rango
+{
+    if (v < lo) return lo;
+    if (v > hi) return hi;
+    return v;
+}
+
+static void lcd_print_line(uint8_t row, const char *text)     // Escribe una línea completa del LCD
+{
+    char buf[17];
+    memset(buf, ' ', sizeof(buf));
+    buf[16] = '\0';
+
+    for (uint8_t i = 0; i < 16 && text[i] != '\0'; i++)
+        buf[i] = text[i];
+
+    displayCharPositionWrite(0, row);
+    displayStringWrite(buf);
+}
+
+static void lcd_show_main(void)                               // Muestra la pantalla principal del setup
+{
+    displayClear();
+    lcd_print_line(0, "SETUP MODE");
+    lcd_print_line(1, "Ent=Menu Esc=Out");
+}
+
+static void lcd_show_menu1(const task_setup_dta_t *d)         // Muestra el menú de selección de parámetro
+{
+    displayClear();
+    lcd_print_line(0, (d->id_param == 1) ? ">thr_speed" : " thr_speed");
+    lcd_print_line(1, (d->id_param == 2) ? ">thr_block" : " thr_block");
+}
+
+static void lcd_show_edit_speed(const task_setup_dta_t *d)    // Muestra la pantalla de edición de thr_speed
+{
+    char l0[17];
+    snprintf(l0, sizeof(l0), "thr_speed=%2ld", (long)d->vehiculos_speed);
+    displayClear();
+    lcd_print_line(0, l0);
+    lcd_print_line(1, "Next chg Ent ok");
+}
+
+static void lcd_show_edit_block(const task_setup_dta_t *d)    // Idem pero para thr_block
+{
+    char l0[17];
+    snprintf(l0, sizeof(l0), "thr_block=%2ld", (long)d->vehiculos_block);
+    displayClear();
+    lcd_print_line(0, l0);
+    lcd_print_line(1, "Next chg Ent ok");
+}
+
+static void lcd_show_error(const char *msg)                   // Muestra mensaje de error
+{
+    displayClear();
+    lcd_print_line(0, "ERROR");
+    lcd_print_line(1, msg);
+}
+
+static bool validate_speed(int32_t cand_speed, int32_t thr_block)   // Si no se cumple, no guarda el valor.
+{
+    return (cand_speed < thr_block);
+}
+
+static bool validate_block(int32_t thr_speed, int32_t cand_block)   // Si no se cumple, no guarda el valor.
+{
+    return (thr_speed < cand_block);
+}
+
+/********************** end of file ******************************************/

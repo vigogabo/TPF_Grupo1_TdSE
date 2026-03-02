@@ -1,0 +1,46 @@
+  task_actuator.c (task_actuator.h, task_actuator_attribute.h) 
+   Non-Blocking Code -> System Modeling
+  
+  task_actuator_interface.c (task_actuator_interface.h)
+   Non-Blocking Code
+
+task_actuator.c contiene:
+
+    la declaración de los tipos estructuras de configuración (cfg) y datos (dta) de los actuadores (LEDs y Buzzer)
+    
+    task_actuator_cfg_t: estructura con campos para la abstracción del hardware de salida. Estos son:
+        identificador del actuador.
+        puntero al puerto GPIO y número de pin.
+        definición lógica de estado encendido y apagado.
+        valores de tiempo (ticks) predefinidos para efectos de parpadeo (blink) y pulso.
+        
+    task_actuator_dta_t: estructura dinámica para el control de estado. Campos:
+        contador de ticks para temporización de efectos.
+        estado actual del actuador (OFF, ON, BLINK_ON, BLINK_OFF, PULSE).
+        evento recibido y flag de notificación.
+        
+    task_actuator_cfg_list: lista que mapea los IDs lógicos (ej. ID_LED_ALARM, ID_BUZZER) a los pines físicos del microcontrolador.
+    
+    el método task_actuator_init(), inicializa los actuadores, donde:
+        se recorre la lista de configuración.
+        se aseguran todos los actuadores en estado apagado/seguro inicial escribiendo en los pines físicos.
+        
+        
+    el método task_actuator_update(), recorre el ejecutor cíclico de actuadores, donde:
+    
+        para cada actuador, verifica su máquina de estados:
+        
+            Estado OFF/ON: Espera eventos para cambiar de estado estático.
+            
+            Estado BLINK (Parpadeo):
+                Alterna entre encendido y apagado basándose en el contador de ticks decremental.
+                Permite generar efectos visuales (balizas) o sonoros (sirena ululante) sin bloquear el procesador.
+            
+            Estado PULSE:
+                Activa la salida por un tiempo determinado y luego se apaga automáticamente.
+        
+        los cambios físicos se realizan mediante HAL_GPIO_WritePin según la lógica definida en la estructura de configuración.
+
+task_actuator_interface.c contiene:
+
+    el método put_event_task_actuator(), que permite a otras tareas (como task_normal) controlar el hardware de forma abstracta, enviando eventos (ON, OFF, BLINK) asociados a un ID específico.

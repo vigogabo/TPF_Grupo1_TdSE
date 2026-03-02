@@ -1,0 +1,37 @@
+task_temperature.c contiene:
+
+    la declaración de la estructura de datos (dta) de la tarea de medición de temperatura
+    
+    task_temperature_dta_t: estructura con campos para el muestreo y procesamiento de señales analógicas. Estos son:
+        un campo que indica el valor actual del tick (temporización de muestreo).
+        un campo que indica el estado actual de la tarea.
+        
+        Datos crudos (ADC):
+            valor digital leído del sensor LM35 (adc_value_lm35).
+            valor digital leído del sensor interno del microcontrolador (adc_value_internal).
+            
+        Datos procesados:
+            temperatura ambiente calculada en grados Celsius (temp_lm35_c).
+            temperatura interna calculada en grados Celsius (temp_internal_c).
+    
+    el método task_temperature_init(), inicializa la tarea de medición, donde:
+        se inician los contadores de la estructura de datos.
+        se ejecuta la calibración del periférico ADC (si aplica a la serie del microcontrolador).
+        
+        
+    el método task_temperature_update(), recorre el ejecutor cíclico de la tarea, donde:
+    
+        se implementa una máquina de estados secuencial para el proceso de adquisición:
+        
+            Estado IDLE: Espera a que expire el tiempo de muestreo (ej. 1 segundo).
+            
+            Estado MEASURE:
+                Inicia la conversión del ADC (HAL_ADC_Start).
+                Realiza el polling (encuesta) para obtener los valores de los canales configurados (LM35 y Sensor Interno).
+                Almacena los valores crudos en la estructura dta.
+                
+            Estado CALCULATE:
+                Aplica las fórmulas de conversión correspondientes:
+                    Para el LM35: Conversión lineal de mV a °C (10mV/°C).
+                    Para el Sensor Interno: Fórmula del fabricante usando V_REF, V_25 y AVG_SLOPE.
+                Actualiza las variables flotantes con la temperatura real.

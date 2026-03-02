@@ -1,0 +1,46 @@
+task_normal.c contiene:
+
+    la declaración de la estructura de datos (dta) de la tarea de control del túnel
+    
+    task_normal_dta_t: estructura con campos relevantes para la lógica y control de flujo vehicular. Estos son:
+        un campo que indica el valor actual del tick (temporización).
+        un campo que indica el estado actual del diagrama de estados (FSM).
+        un campo que indica el evento recibido.
+        un campo booleano (flag) para indicar presencia de evento.
+        
+        Variables operativas:
+            contador de vehículos dentro del túnel (cars_in_tunnel).
+            límite de velocidad calculado actual (current_max_speed).
+            flag de habilitación del sistema (sys_enabled).
+            
+        Parámetros de configuración:
+            velocidad máxima permitida (param_v_max).
+            velocidad mínima permitida (param_v_min).
+            umbral de vehículos para reducción de velocidad (param_thr_speed).
+            paso de reducción de velocidad (param_delta_v).
+            umbral de bloqueo del túnel (param_thr_block).
+    
+    el método task_normal_init(), inicializa el controlador del túnel, donde:
+        se inicializan los contadores y flags de la estructura de datos.
+        se inicializa la cola de eventos de la tarea (task_normal_interface).
+        se establecen los actuadores en un estado seguro/inactivo inicial a través de la interfaz de actuadores.
+        
+        
+    el método task_normal_update(), recorre el ejecutor cíclico de la tarea, donde:
+    
+        mediante un switch se implementa la tabla de estados y excitaciones (FSM) definida en el diseño:
+        
+            se consumen eventos provenientes de la interfaz (sensores, barrera, comandos de sistema).
+            
+            se realizan los cálculos lógicos:
+                actualización de la cantidad de vehículos (entradas/salidas).
+                cálculo dinámico de la velocidad máxima permitida según la congestión.
+            
+            se gestionan las transiciones entre los modos de operación:
+                ST_NORMAL_IDLE (Inactivo).
+                ST_NORMAL_ACTIVE (Esperando barrera).
+                ST_NORMAL_MAX_SPEED (Tráfico fluido, Luz Verde).
+                ST_NORMAL_MIN_SPEED (Tráfico denso, Luz Roja/Amarilla).
+                ST_NORMAL_BLOCKED (Túnel lleno, Sirena y bloqueo).
+                
+            en cada transición o evento relevante, se invocan eventos a la tarea de actuadores (put_event_task_actuator) para controlar visual y sonoramente el estado del túnel.

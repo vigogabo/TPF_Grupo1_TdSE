@@ -1,0 +1,38 @@
+  task_setup.c (task_setup.h, task_setup_attribute.h) 
+   Non-Blocking Code -> System Modeling
+  
+  task_setup_interface.c (task_setup_interface.h)
+   Non-Blocking Code
+
+task_setup.c contiene:
+
+    la declaración de la estructura de datos (dta) de la tarea de menú e interfaz de usuario
+    
+    task_menu_dta_t: estructura con campos para el control de flujo de la interfaz. Estos son:
+        un campo para el tick de actualización.
+        un campo para el estado actual del menú (FSM).
+        un campo para el evento recibido (Enter, Next, Escape).
+        un campo booleano (flag) de presencia de evento.
+        variables tipo "cursor" para navegar entre las opciones y modificar parámetros.
+        
+    el método task_menu_init(), inicializa la interfaz, donde:
+        se inicializa la cola de eventos propia (task_menu_interface).
+        se inicializa el controlador del Display LCD (displayInit).
+        se muestra el mensaje de bienvenida y se renderiza la pantalla inicial.
+        
+        
+    el método task_menu_update(), recorre el ejecutor cíclico de la interfaz, donde:
+    
+        se verifica si hay eventos en la cola (get_event_task_menu).
+        
+        mediante un switch se gestiona la navegación entre pantallas (Estados):
+        
+            se actualiza el contenido del Display LCD usando displayCharPositionWrite y displayStringWrite.
+            
+            se procesan los eventos de navegación:
+                EV_MEN_NEX: Mueve el cursor o cambia el valor del parámetro seleccionado.
+                EV_MEN_ENT: Entra en un submenú o confirma un valor.
+                EV_MEN_ESC: Vuelve al menú anterior o cancela la operación.
+            
+            se gestionan los cambios de modo del sistema, notificando a otras tareas si es necesario configurar parámetros operativos (ej. límites de velocidad o bloqueo).
+...

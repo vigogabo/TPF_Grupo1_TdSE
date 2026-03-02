@@ -1,0 +1,45 @@
+  task_sensor.c (task_sensor.h, task_sensor_attribute.h) 
+   Non-Blocking & Update By Time Code -> Sensor Modeling
+
+task_sensor.c contiene:
+
+    la declaración de los tipos estructuras de configuración (cfg) y datos (dta) de los sensores (pulsadores/switches)
+    
+    task_sensor_cfg_t: estructura con campos constantes para la abstracción del hardware. Estos son:
+        identificador del sensor (ID_BTN_XX).
+        puntero al puerto GPIO.
+        número de pin GPIO.
+        estado lógico que indica "presionado" (GPIO_PIN_SET/RESET).
+        valor de tick para el tiempo de anti-rebote (debounce).
+        evento a disparar al soltar (UP) y al presionar (DOWN).
+        
+    task_sensor_dta_t: estructura dinámica para el manejo de la máquina de estados de cada sensor. Campos:
+        un campo que indica el valor actual del tick (contador de tiempo).
+        un campo que indica el estado actual del sensor (UP, FALLING, DOWN, RISING).
+        un campo que indica el último evento leído del hardware.
+        
+    task_sensor_cfg_list: lista de sensores configurados en el sistema (ej. Botones Menú, Enter, Next, Escape, Sensores de barrera, etc.).
+    
+    el método task_sensor_init(), inicializa el ejecutor de sensores, donde:
+        se recorre la lista de sensores configurados.
+        se inicializan los estados en reposo (ST_BTN_XX_UP).
+        se reinician los contadores de ticks.
+        
+        
+    el método task_sensor_update(), recorre el ejecutor cíclico de sensores, donde:
+    
+        para cada sensor en la lista, se lee el estado físico del pin (HAL_GPIO_ReadPin).
+        
+        mediante un switch se implementa la lógica de anti-rebote (Debounce FSM):
+        
+            Estado UP: Espera la detección física de presión. Si ocurre, pasa a FALLING e inicia temporizador.
+            
+            Estado FALLING: Espera a que el temporizador expire para confirmar que no es ruido.
+                Si se confirma la presión, se dispara el evento correspondiente (put_event_task_xxxx) y pasa a DOWN.
+                Si fue ruido, vuelve a UP.
+            
+            Estado DOWN: Espera la detección física de liberación. Si ocurre, pasa a RISING e inicia temporizador.
+            
+            Estado RISING: Espera a que el temporizador expire.
+                Si se confirma la liberación, se dispara el evento correspondiente y vuelve a UP.
+...

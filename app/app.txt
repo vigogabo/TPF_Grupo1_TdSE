@@ -1,0 +1,98 @@
+  app.c (app.h)
+   Endless loops, which execute tasks with fixed computing time. This 
+   sequential execution is only deviated from when an interrupt event occurs.
+   
+app.c contiene:
+
+la configuración general de la aplicación y el planificador
+cooperativo del sistema embebido.
+
+la definición de una estructura de configuración de tareas:
+
+    task_cfg_t:
+        puntero a la función de inicialización (task_init).
+        puntero a la función de actualización (task_update).
+        puntero a parámetros (parameters).
+
+la definición de una estructura de datos de tarea:
+
+    task_dta_t:
+        WCET (Worst Case Execution Time) en microsegundos,
+        utilizado para medir el tiempo máximo de ejecución
+        de cada tarea.
+
+
+task_cfg_list:
+
+    lista de tareas del sistema en orden de ejecución:
+    
+        task_sensor
+        task_setup
+        task_normal
+        task_actuator
+        task_temperature
+        
+    esta lista define el orden en que el scheduler
+    ejecuta cada tarea en cada ciclo.
+
+
+el método app_init(), inicializa la aplicación, donde:
+
+    se imprimen mensajes de inicio por logger.
+    se inicializa el contador global de la aplicación.
+    se recorren todas las tareas de task_cfg_list:
+        se ejecuta task_x_init() de cada una.
+        se inicializa el WCET de cada tarea.
+    se inicializa el contador de ciclos (cycle_counter_init)
+    para medición de tiempos.
+
+
+el método app_update(), ejecuta el scheduler cooperativo, donde:
+
+    verifica si el tick global (g_app_tick_cnt) indica
+    que debe ejecutarse un nuevo ciclo.
+    
+    si corresponde:
+    
+        se decrementa el tick.
+        se incrementa el contador global de la aplicación.
+        
+        se recorren todas las tareas en orden:
+        
+            se reinicia el contador de ciclos.
+            se ejecuta task_x_update().
+            se mide el tiempo de ejecución.
+            se acumula el tiempo total del ciclo.
+            
+            si el tiempo medido supera el WCET registrado,
+            se actualiza el WCET y se informa por logger.
+
+
+el método HAL_SYSTICK_Callback():
+
+    se ejecuta cada interrupción del SysTick.
+    
+    incrementa:
+        g_app_tick_cnt (tick global de la aplicación).
+        los ticks individuales de cada tarea:
+            g_task_sensor_tick_cnt
+            g_task_setup_tick_cnt
+            g_task_normal_tick_cnt
+            g_task_actuator_tick_cnt
+            g_task_temperature_tick_cnt
+            
+    de esta forma se implementa un sistema
+    basado en eventos y actualización por tiempo,
+    sin uso de RTOS (Bare Metal).
+
+
+en resumen:
+
+    app.c implementa un scheduler cooperativo
+    basado en ticks (Event-Triggered System),
+    encargado de inicializar todas las tareas,
+    ejecutarlas periódicamente en orden definido,
+    y medir su tiempo máximo de ejecución (WCET),
+    constituyendo el núcleo de la arquitectura del sistema.
+
+...
